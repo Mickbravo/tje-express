@@ -122,7 +122,12 @@
     $('menu-inferior').style.setProperty('--columnas', enBarra.length + (resto.length ? 1 : 0));
 
     if (resto.length) {
-      $('btn-mas').addEventListener('click', () => ($('hoja-mas').hidden = !$('hoja-mas').hidden));
+      $('btn-mas').addEventListener('click', () => {
+        $('hoja-mas').hidden = !$('hoja-mas').hidden;
+        // v0.9.8: la lista "Más" abre siempre desde arriba (así se ve "Mapa general")
+        $('hoja-mas').querySelectorAll('*').forEach((el) => { if (el.scrollTop) el.scrollTop = 0; });
+        $('hoja-mas').scrollTop = 0;
+      });
       $('hoja-mas').addEventListener('click', (ev) => {
         if (ev.target === $('hoja-mas') || ev.target.closest('a')) $('hoja-mas').hidden = true;
       });

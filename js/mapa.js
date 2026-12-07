@@ -1,5 +1,5 @@
 // =====================================================================
-// TJE EXPRESS · mapa.js  (v0.9.7: botón "Seguir camioneta")
+// TJE EXPRESS · mapa.js  (v0.9.8: seguimiento firme + hora sobre el mapa)
 // Módulo "Mapa general" para la oficina y el admin.
 //   #mapa → dónde está cada camioneta con GPS, con la HORA DEL DATO en grande.
 // Lee SOLO la tabla "gps_ultima_posicion" (1 fila por camioneta, < 2 KB).
@@ -43,6 +43,10 @@
   let choferes = {};          // vehiculo_id → nombre del chofer con turno abierto
   let posiciones = {};        // vehiculo_id → última posición
   let seguir = null;          // vehiculo_id que el mapa va siguiendo
+  let arrastrando = false;    // el usuario está moviendo el mapa con el dedo o el mouse
+  let reanudar = null;        // { id, en } → volver a seguir sola a esa hora
+  const TOLERANCIA_PX = 60;   // un roce menor a esto no corta el seguimiento
+  const REANUDAR_SEG = 30;    // tras mover el mapa, vuelve a seguir sola (si hay 1 sola camioneta)
   let ultimaOk = null;        // hora (del equipo) de la última consulta exitosa
   let vuelta = 0;
   let reloj = null;           // temporizador de consultas
@@ -126,6 +130,13 @@
 .mapa-boton-seguir { position: absolute; z-index: 500; right: 10px; top: 10px; min-height: 48px; font-size: 16px; font-weight: 700; }
 .mapa-boton-seguir.activo { border: 2px solid #f5c518; color: #f5c518; }
 .mapa-boton-seguir[hidden] { display: none; }
+.mapa-boton-seguir.alerta { border: 2px solid #ef4444; color: #fca5a5; }
+.mapa-hora-flotante { position: absolute; z-index: 500; left: 10px; bottom: 28px; max-width: calc(100% - 150px);
+  background: rgba(7,17,31,.88); border: 1px solid var(--borde); border-radius: 10px; padding: 6px 10px; pointer-events: none; }
+.mapa-hora-flotante[hidden] { display: none; }
+.mapa-hora-flotante .mapa-hora { font-size: 26px; }
+.mapa-hora-flotante .mapa-hora small { font-size: 13px; margin-top: 2px; }
+.mapa-hora-flotante .patente { font: 700 13px/1.2 ui-monospace, Consolas, monospace; color: var(--texto-2); }
 .mapa-lista { display: grid; gap: 12px; }
 .mapa-tarjeta { cursor: pointer; text-align: left; font: inherit; width: 100%; }
 .mapa-tarjeta.elegida { outline: 3px solid #f5c518; outline-offset: 2px; }
@@ -183,6 +194,7 @@
         '<div class="mapa-caja" id="map-caja">' +
           '<div class="mapa-lienzo" id="map-lienzo" role="region" aria-label="Mapa de camionetas"></div>' +
           '<button type="button" class="btn btn-secundario mapa-boton-seguir" id="map-seguir" hidden></button>' +
+          '<div class="mapa-hora-flotante" id="map-hora-flotante" hidden aria-live="off"></div>' +
           '<button type="button" class="btn btn-secundario mapa-boton-tema" id="map-tema">Mapa claro</button>' +
         '</div>' +
         '<div class="mapa-lista" id="map-lista"></div>' +
@@ -232,10 +244,23 @@
     marcadores = {};
     posiciones = {};
     seguir = null;
+    reanudar = null;
+    arrastrando = false;
     mapa = L.map('map-lienzo', { zoomControl: true, attributionControl: true }).setView(CENTRO_SANTIAGO, 11);
     L.tileLayer(TILES, { maxZoom: 19, attribution: ATRIBUCION }).addTo(mapa);
     // Si el usuario arrastra el mapa, deja de seguir la camioneta
-    mapa.on('dragstart', () => { seguir = null; marcarElegida(); });
+    // Mover el mapa: un roce chico no corta el seguimiento; uno grande lo pausa
+    // y, si hay una sola camioneta con GPS, vuelve a seguirla sola en 30 s.
+    mapa.on('dragstart', () => { arrastrando = true; reanudar = null; });
+    mapa.on('dragend', (ev) => {
+      arrastrando = false;
+      if (!seguir) return actualizarBotonSeguir();
+      if ((ev.distance || 0) < TOLERANCIA_PX) return centrarEn(seguir);
+      const id = seguir;
+      seguir = null;
+      if (Object.keys(posiciones).length === 1) reanudar = { id, en: Date.now() + REANUDAR_SEG * 1000 };
+      marcarElegida();
+    });
   }
 
   function prepararTema() {
@@ -389,6 +414,8 @@
         deslizar(m, destino, v.id);
       }
       if (m.isPopupOpen()) m.setPopupContent(contenidoPopup(v, p));
+      // Red de seguridad: si la sigue y no se está deslizando, la deja al centro
+      if (seguir === v.id && !m._anim && !arrastrando) mapa.panTo(m.getLatLng(), { animate: false });
     });
   }
 
@@ -402,7 +429,7 @@
     if (metros < 1) return;
     if (metros > 2000 || document.hidden || sinMovimiento) {
       m.setLatLng(destino);
-      if (seguir === id) mapa.panTo(destino, { animate: false });
+      if (seguir === id && !arrastrando) mapa.panTo(destino, { animate: false });
       return;
     }
     const dura = (CADA_SEG - 1) * 1000;
@@ -411,7 +438,7 @@
       const k = Math.min(1, (t - t0) / dura);
       const punto = [desde.lat + (destino.lat - desde.lat) * k, desde.lng + (destino.lng - desde.lng) * k];
       m.setLatLng(punto);
-      if (seguir === id) mapa.panTo(punto, { animate: false }); // el mapa acompaña a la camioneta
+      if (seguir === id && !arrastrando) mapa.panTo(punto, { animate: false }); // el mapa acompaña a la camioneta
       if (k < 1) m._anim = requestAnimationFrame(paso); else m._anim = null;
     };
     m._anim = requestAnimationFrame(paso);
@@ -427,6 +454,7 @@
   // Tocar una camioneta (en la lista o en el mapa): centrar y seguirla
   function elegir(id, desdeLista) {
     seguir = id;
+    reanudar = null;
     const m = marcadores[id];
     if (m) {
       mapa.setView(m.getLatLng(), Math.max(mapa.getZoom(), 15), { animate: true });
@@ -453,12 +481,23 @@
     const v = seguir ? vehiculos.find((x) => x.id === seguir) : candidata();
     btn.hidden = !v;
     if (!v) return;
+    const m = marcadores[v.id];
+    const fuera = !seguir && m && mapa && !mapa.getBounds().contains(m.getLatLng());
     btn.classList.toggle('activo', !!seguir);
-    btn.textContent = seguir ? '✓ Siguiendo ' + formatoPatente(v.patente) : 'Seguir ' + formatoPatente(v.patente);
+    btn.classList.toggle('alerta', !!fuera);
+    const falta = reanudar && reanudar.id === v.id ? Math.max(0, Math.ceil((reanudar.en - Date.now()) / 1000)) : null;
+    btn.textContent = seguir ? '✓ Siguiendo ' + formatoPatente(v.patente)
+      : (fuera ? '⚠ ' + formatoPatente(v.patente) + ' fuera de la vista · Seguir' : 'Seguir ' + formatoPatente(v.patente)) +
+        (falta != null ? ' (sola en ' + falta + ' s)' : '');
     btn.title = seguir ? 'Toca para dejar de seguir' : 'El mapa irá detrás de la camioneta';
   }
+  function centrarEn(id) {
+    const m = marcadores[id];
+    if (m) mapa.panTo(m.getLatLng(), { animate: true });
+    actualizarBotonSeguir();
+  }
   function botonSeguir() {
-    if (seguir) { seguir = null; marcarElegida(); return; }
+    if (seguir) { seguir = null; reanudar = null; marcarElegida(); return; }
     const v = candidata();
     if (v) elegir(v.id, false);
   }
@@ -520,6 +559,13 @@
   function pintarTextos() {
     const cuenta = document.getElementById('map-cuenta');
     if (!cuenta) return;
+    if (reanudar && !seguir && !arrastrando && Date.now() >= reanudar.en) {
+      const id = reanudar.id;
+      reanudar = null;
+      if (marcadores[id]) { seguir = id; marcarElegida(); centrarEn(id); }
+    }
+    pintarHoraFlotante();
+    actualizarBotonSeguir();
     const n = Object.keys(posiciones).length;
     cuenta.textContent = (n === 1 ? '1 camioneta con GPS' : n + ' camionetas con GPS') +
       (ultimaOk ? ' · consultado a las ' + horaChile(ultimaOk) : '') +
@@ -532,6 +578,19 @@
       const small = el.querySelector('small');
       if (small) small.textContent = hace(edad(p)) + (f === 'antiguo' ? ' · dato antiguo, puede estar apagada' : '');
     });
+  }
+
+  // Hora del dato SOBRE el mapa (se ve en la tablet sin bajar la pantalla)
+  function pintarHoraFlotante() {
+    const caja = document.getElementById('map-hora-flotante');
+    if (!caja) return;
+    const id = seguir || (Object.keys(posiciones).length === 1 ? Object.keys(posiciones)[0] : null);
+    const v = id && vehiculos.find((x) => x.id === id);
+    const p = id && posiciones[id];
+    if (!v || !p) { caja.hidden = true; return; }
+    caja.hidden = false;
+    caja.innerHTML = '<div class="patente">' + esc(formatoPatente(v.patente)) + ' · ' + esc(estadoDe(p).txt) + ' · ' + esc(velocidad(p)) + '</div>' +
+      bloqueHora(p);
   }
 
   window.TJE_MODULOS = window.TJE_MODULOS || {};

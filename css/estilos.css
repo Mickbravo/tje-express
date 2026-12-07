@@ -471,3 +471,7 @@ a.doc-contador:hover { background: var(--panel-2); }
 /* v0.9.5 · Aviso de conexión lenta (con botón Reintentar) */
 .aviso-lenta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .aviso-lenta .btn { min-height: 44px; font-size: 16px; font-weight: 700; }
+
+/* v0.9.8 · Hoja "Más": si no cabe en la pantalla (letra grande en la tablet),
+   se puede desplazar en vez de quedar cortada arriba. */
+.hoja-panel { max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; -webkit-overflow-scrolling: touch; }
