@@ -1,5 +1,5 @@
 // =====================================================================
-// TJE EXPRESS · mapa.js  (v0.9.8: seguimiento firme + hora sobre el mapa)
+// TJE EXPRESS · mapa.js  (v0.9.9: recorrido de la última hora / de hoy)
 // Módulo "Mapa general" para la oficina y el admin.
 //   #mapa → dónde está cada camioneta con GPS, con la HORA DEL DATO en grande.
 // Lee SOLO la tabla "gps_ultima_posicion" (1 fila por camioneta, < 2 KB).
@@ -47,6 +47,11 @@
   let reanudar = null;        // { id, en } → volver a seguir sola a esa hora
   const TOLERANCIA_PX = 60;   // un roce menor a esto no corta el seguimiento
   const REANUDAR_SEG = 30;    // tras mover el mapa, vuelve a seguir sola (si hay 1 sola camioneta)
+  // Recorrido (v0.9.9): se descarga SOLO al pedirlo, desde "gps_posiciones"
+  let recorrido = null;       // { id, modo, linea, capas, km, maxKmh, desde, ultimaHora, ultimoPunto }
+  const PARADA_MIN = 5;       // detenida al menos 5 min = parada marcada en el mapa
+  const PARADA_METROS = 100;  // "mismo lugar" = dentro de 100 m
+  const SALTO_KMH = 150;      // tramos imposibles no suman km
   let ultimaOk = null;        // hora (del equipo) de la última consulta exitosa
   let vuelta = 0;
   let reloj = null;           // temporizador de consultas
@@ -126,6 +131,8 @@
 @media (min-width: 900px) { .mapa-lienzo { height: calc(100vh - 230px); min-height: 460px; } }
 .mapa-oscuro .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.6); }
 .mapa-caja .leaflet-container { background: #0b1626; font: inherit; }
+/* La app achica todos los íconos svg a 22 px; las líneas del mapa usan su tamaño propio */
+.mapa-caja .leaflet-pane svg { width: auto; height: auto; flex: initial; }
 .mapa-boton-tema { position: absolute; z-index: 500; right: 10px; bottom: 28px; }
 .mapa-boton-seguir { position: absolute; z-index: 500; right: 10px; top: 10px; min-height: 48px; font-size: 16px; font-weight: 700; }
 .mapa-boton-seguir.activo { border: 2px solid #f5c518; color: #f5c518; }
@@ -137,6 +144,12 @@
 .mapa-hora-flotante .mapa-hora { font-size: 26px; }
 .mapa-hora-flotante .mapa-hora small { font-size: 13px; margin-top: 2px; }
 .mapa-hora-flotante .patente { font: 700 13px/1.2 ui-monospace, Consolas, monospace; color: var(--texto-2); }
+.mapa-hora-flotante .resumen-rec { margin-top: 4px; font-size: 13px; color: #f5d24b; }
+.mapa-rec { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
+.mapa-rec[hidden] { display: none; }
+.mapa-rec .etq-rec { color: var(--texto-2); font-size: 14px; margin-right: 2px; }
+.mapa-rec .btn { min-height: 44px; font-weight: 700; }
+.mapa-rec .btn.activo { border: 2px solid #f5c518; color: #f5c518; }
 .mapa-lista { display: grid; gap: 12px; }
 .mapa-tarjeta { cursor: pointer; text-align: left; font: inherit; width: 100%; }
 .mapa-tarjeta.elegida { outline: 3px solid #f5c518; outline-offset: 2px; }
@@ -190,11 +203,18 @@
         '<div class="barra-acciones"><button type="button" class="btn btn-secundario" id="map-actualizar">Actualizar</button></div>' +
       '</section>' +
       '<div id="map-aviso" style="margin-top:12px" hidden></div>' +
+      '<div class="mapa-rec" id="map-rec" hidden>' +
+        '<span class="etq-rec">Recorrido:</span>' +
+        '<button type="button" class="btn btn-secundario" data-rec="hora">Última hora</button>' +
+        '<button type="button" class="btn btn-secundario" data-rec="hoy">Hoy</button>' +
+        '<button type="button" class="btn btn-secundario" data-rec="quitar" hidden>Quitar</button>' +
+      '</div>' +
       '<div class="mapa-grilla" style="margin-top:16px">' +
         '<div class="mapa-caja" id="map-caja">' +
           '<div class="mapa-lienzo" id="map-lienzo" role="region" aria-label="Mapa de camionetas"></div>' +
           '<button type="button" class="btn btn-secundario mapa-boton-seguir" id="map-seguir" hidden></button>' +
           '<div class="mapa-hora-flotante" id="map-hora-flotante" hidden aria-live="off"></div>' +
+
           '<button type="button" class="btn btn-secundario mapa-boton-tema" id="map-tema">Mapa claro</button>' +
         '</div>' +
         '<div class="mapa-lista" id="map-lista"></div>' +
@@ -204,6 +224,12 @@
 
     document.getElementById('map-actualizar').addEventListener('click', () => pintar(cont, perfil));
     document.getElementById('map-seguir').addEventListener('click', botonSeguir);
+    document.getElementById('map-rec').addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-rec]');
+      if (!b) return;
+      if (b.dataset.rec === 'quitar') return quitarRecorrido();
+      verRecorrido(b.dataset.rec);
+    });
     prepararTema();
 
     // Datos fijos de la pantalla: camionetas (una consulta) + Leaflet, en paralelo
@@ -246,6 +272,7 @@
     seguir = null;
     reanudar = null;
     arrastrando = false;
+    recorrido = null;
     mapa = L.map('map-lienzo', { zoomControl: true, attributionControl: true }).setView(CENTRO_SANTIAGO, 11);
     L.tileLayer(TILES, { maxZoom: 19, attribution: ATRIBUCION }).addTo(mapa);
     // Si el usuario arrastra el mapa, deja de seguir la camioneta
@@ -414,6 +441,7 @@
         deslizar(m, destino, v.id);
       }
       if (m.isPopupOpen()) m.setPopupContent(contenidoPopup(v, p));
+      alargarRecorrido(v.id, p);
       // Red de seguridad: si la sigue y no se está deslizando, la deja al centro
       if (seguir === v.id && !m._anim && !arrastrando) mapa.panTo(m.getLatLng(), { animate: false });
     });
@@ -590,7 +618,173 @@
     if (!v || !p) { caja.hidden = true; return; }
     caja.hidden = false;
     caja.innerHTML = '<div class="patente">' + esc(formatoPatente(v.patente)) + ' · ' + esc(estadoDe(p).txt) + ' · ' + esc(velocidad(p)) + '</div>' +
-      bloqueHora(p);
+      bloqueHora(p) + (recorrido && recorrido.id === id ? '<div class="resumen-rec">' + esc(textoResumen()) + '</div>' : '');
+    pintarBotonesRecorrido();
+  }
+
+  // ------------------------------------------------------------------
+  // Recorrido (v0.9.9): línea del camino, paradas y km aproximados
+  // ------------------------------------------------------------------
+  function camionetaDelRecorrido() {
+    if (seguir) return seguir;
+    const ids = Object.keys(posiciones);
+    if (ids.length === 1) return ids[0];
+    const v = candidata();
+    return v ? v.id : null;
+  }
+
+  function pintarBotonesRecorrido() {
+    const caja = document.getElementById('map-rec');
+    if (!caja) return;
+    const id = recorrido ? recorrido.id : camionetaDelRecorrido();
+    caja.hidden = !id;
+    caja.querySelectorAll('[data-rec]').forEach((b) => {
+      if (b.dataset.rec === 'quitar') b.hidden = !recorrido;
+      else b.classList.toggle('activo', !!recorrido && recorrido.modo === b.dataset.rec);
+    });
+  }
+
+  // Inicio del día en hora de Chile (aunque el equipo tenga otra zona)
+  function inicioDelDiaChile() {
+    const partes = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: ZONA, hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+      .formatToParts(new Date()).filter((x) => x.type !== 'literal').map((x) => [x.type, Number(x.value)]));
+    const seg = (partes.hour % 24) * 3600 + partes.minute * 60 + partes.second;
+    return new Date(Date.now() - seg * 1000);
+  }
+
+  async function verRecorrido(modo) {
+    const id = camionetaDelRecorrido();
+    if (!id) return;
+    const miCarga = carga;
+    const desde = modo === 'hoy' ? inicioDelDiaChile() : new Date(Date.now() - 3600 * 1000);
+    const aviso = document.getElementById('map-aviso');
+    const caja = document.getElementById('map-rec');
+    caja.querySelectorAll('button').forEach((b) => (b.disabled = true));
+    let filas = [];
+    let error = null;
+    try {
+      // De a 1.000 filas (límite de Supabase por consulta); máximo 6.000
+      for (let desdeFila = 0; desdeFila < 6000; desdeFila += 1000) {
+        const r = await TJE.db.from('gps_posiciones')
+          .select('hora_gps, lat, lng, velocidad_kmh')
+          .eq('vehiculo_id', id)
+          .gte('hora_gps', desde.toISOString())
+          .order('hora_gps', { ascending: true })
+          .range(desdeFila, desdeFila + 999);
+        if (r.error) { error = r.error; break; }
+        filas = filas.concat(r.data || []);
+        if (!r.data || r.data.length < 1000) break;
+      }
+    } catch (e) {
+      error = e;
+    }
+    caja.querySelectorAll('button').forEach((b) => (b.disabled = false));
+    if (miCarga !== carga || !mapa) return;
+    if (error) {
+      aviso.hidden = false;
+      aviso.innerHTML = '<p class="aviso aviso-atencion">No se pudo traer el recorrido: ' + esc(TJE.traducirError(error).replace(/\.$/, '')) + '.</p>';
+      return;
+    }
+    // La posición en vivo, si es más nueva, cierra la línea
+    const p = posiciones[id];
+    if (p && (!filas.length || p.hora_gps > filas[filas.length - 1].hora_gps)) filas.push(p);
+    dibujarRecorrido(id, modo, desde, filas);
+  }
+
+  function quitarRecorrido() {
+    if (recorrido && mapa) recorrido.capas.forEach((c) => mapa.removeLayer(c));
+    recorrido = null;
+    pintarTextos();
+  }
+
+  function dibujarRecorrido(id, modo, desde, filas) {
+    quitarRecorrido();
+    const v = vehiculos.find((x) => x.id === id);
+    // Se descartan puntos imposibles (saltos de más de 150 km/h desde el anterior bueno)
+    const puntos = [];
+    filas.filter((f) => isFinite(f.lat) && isFinite(f.lng)).forEach((f) => {
+      if (!puntos.length || !esSalto(puntos[puntos.length - 1], f)) puntos.push(f);
+    });
+    const capas = [];
+    recorrido = { id, modo, desde, capas, km: 0, maxKmh: 0, ultimaHora: null, ultimoPunto: null, inicio: null, linea: null, paradas: 0 };
+    if (!puntos.length) {
+      const aviso = document.getElementById('map-aviso');
+      aviso.hidden = false;
+      aviso.innerHTML = '<p class="aviso aviso-atencion">' + esc(formatoPatente(v ? v.patente : '')) + ' no tiene posiciones guardadas ' +
+        (modo === 'hoy' ? 'hoy' : 'en la última hora') + '.</p>';
+      pintarTextos();
+      return;
+    }
+    // Km y velocidad máxima (los tramos imposibles no suman)
+    for (let i = 0; i < puntos.length; i++) {
+      const f = puntos[i];
+      recorrido.maxKmh = Math.max(recorrido.maxKmh, Number(f.velocidad_kmh) || 0);
+      if (i > 0) recorrido.km += tramoKm(puntos[i - 1], f);
+    }
+    recorrido.inicio = puntos[0].hora_gps;
+    recorrido.ultimaHora = puntos[puntos.length - 1].hora_gps;
+    recorrido.ultimoPunto = puntos[puntos.length - 1];
+    // Línea del camino
+    recorrido.linea = L.polyline(puntos.map((f) => [f.lat, f.lng]), { color: '#f5c518', weight: 5, opacity: 0.85, lineJoin: 'round' }).addTo(mapa);
+    capas.push(recorrido.linea);
+    // Inicio
+    const ini = L.circleMarker([puntos[0].lat, puntos[0].lng], { radius: 8, color: '#07111f', weight: 3, fillColor: '#2ecc71', fillOpacity: 1 })
+      .bindPopup('<b>Inicio</b><br>' + esc(horaChile(puntos[0].hora_gps)), { className: 'mapa-popup' }).addTo(mapa);
+    capas.push(ini);
+    // Paradas: 5 min o más dentro de 100 m
+    let g = 0;
+    while (g < puntos.length) {
+      let h = g;
+      while (h + 1 < puntos.length && L.latLng(puntos[g].lat, puntos[g].lng).distanceTo([puntos[h + 1].lat, puntos[h + 1].lng]) <= PARADA_METROS) h++;
+      const min = (new Date(puntos[h].hora_gps) - new Date(puntos[g].hora_gps)) / 60000;
+      if (h > g && min >= PARADA_MIN) {
+        recorrido.paradas++;
+        const par = L.circleMarker([puntos[g].lat, puntos[g].lng], { radius: 7, color: '#07111f', weight: 3, fillColor: '#f59e0b', fillOpacity: 1 })
+          .bindPopup('<b>Detenida</b><br>' + esc(horaChile(puntos[g].hora_gps)) + ' a ' + esc(horaChile(puntos[h].hora_gps)) +
+            ' (' + Math.round(min) + ' min)', { className: 'mapa-popup' }).addTo(mapa);
+        capas.push(par);
+      }
+      g = h + 1;
+    }
+    // Mostrar el camino completo (el seguimiento se pausa; el botón lo retoma)
+    seguir = null;
+    reanudar = null;
+    marcarElegida();
+    const m = marcadores[id];
+    if (m) m.bringToFront && m.bringToFront();
+    mapa.fitBounds(recorrido.linea.getBounds(), { padding: [60, 60], maxZoom: 16 });
+    pintarTextos();
+  }
+
+  function esSalto(a, b) {
+    const metros = L.latLng(a.lat, a.lng).distanceTo([b.lat, b.lng]);
+    const horas = (new Date(b.hora_gps) - new Date(a.hora_gps)) / 3600000;
+    if (horas <= 0) return metros > 200;
+    return metros / 1000 / horas > SALTO_KMH;
+  }
+  function tramoKm(a, b) {
+    if (esSalto(a, b)) return 0; // salto imposible: no suma
+    return L.latLng(a.lat, a.lng).distanceTo([b.lat, b.lng]) / 1000;
+  }
+
+  // Estela en vivo: cada posición nueva alarga la línea
+  function alargarRecorrido(id, p) {
+    if (!recorrido || recorrido.id !== id || !recorrido.linea) return;
+    if (recorrido.ultimaHora && p.hora_gps <= recorrido.ultimaHora) return;
+    if (recorrido.ultimoPunto && esSalto(recorrido.ultimoPunto, p)) return;
+    recorrido.linea.addLatLng([p.lat, p.lng]);
+    if (recorrido.ultimoPunto) recorrido.km += tramoKm(recorrido.ultimoPunto, p);
+    recorrido.maxKmh = Math.max(recorrido.maxKmh, Number(p.velocidad_kmh) || 0);
+    recorrido.ultimaHora = p.hora_gps;
+    recorrido.ultimoPunto = p;
+  }
+
+  function textoResumen() {
+    if (!recorrido || !recorrido.inicio) return '';
+    const km = recorrido.km.toLocaleString('es-CL', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    return (recorrido.modo === 'hoy' ? 'Hoy' : 'Última hora') + ': ' + km + ' km aprox. · máx ' +
+      Math.round(recorrido.maxKmh) + ' km/h · desde ' + horaChile(recorrido.inicio).slice(0, 5) +
+      (recorrido.paradas ? ' · ' + recorrido.paradas + (recorrido.paradas === 1 ? ' parada' : ' paradas') : '');
   }
 
   window.TJE_MODULOS = window.TJE_MODULOS || {};
