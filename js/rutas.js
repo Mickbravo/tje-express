@@ -1,5 +1,5 @@
 // =====================================================================
-// TJE EXPRESS · rutas.js  (v0.9.14)
+// TJE EXPRESS · rutas.js  (v0.9.14; v0.9.15: foto de la entrega y cursor de botones)
 // Módulo "Rutas" para la oficina y el admin (la lógica de RutasJuan, ahora
 // dentro de TJE Express):
 //   #rutas            → rutas del día elegido, con su avance
@@ -110,6 +110,7 @@
 .rut-ayuda { font-size: 13px; color: var(--texto-2); margin: 6px 0 0; }
 textarea.rut-texto { width: 100%; min-height: 130px; font: inherit; padding: 12px; border-radius: 10px; background: var(--fondo, #07111f);
   color: var(--texto); border: 1px solid var(--borde); resize: vertical; }
+.rut-libre:disabled { cursor: not-allowed; }   /* apagado porque no hay nada que hacer (no "esperando") */
 .rut-modo-mapa { outline: 3px dashed #f59e0b; outline-offset: -3px; cursor: crosshair; }
 `;
     document.head.appendChild(st);
@@ -420,6 +421,7 @@ textarea.rut-texto { width: 100%; min-height: 130px; font: inherit; padding: 12p
       $('n-buscar').disabled = buscando || !pend;
       $('n-optimizar').disabled = buscando || ok < 2;
       $('n-guardar').disabled = buscando || !paradas.length;
+      ['n-buscar', 'n-optimizar', 'n-guardar'].forEach((x) => $(x).classList.toggle('rut-libre', !buscando));
       if (!paradas.length) { caja.innerHTML = '<p class="sub" style="margin:0">Aún no hay paradas.</p>'; return; }
       caja.innerHTML = paradas.map((p, i) => {
         const color = p.estado === 'ok' ? '#1e90ff' : p.estado === 'no' ? '#f59e0b' : '#64748b';
@@ -568,6 +570,24 @@ textarea.rut-texto { width: 100%; min-height: 130px; font: inherit; padding: 12p
     pintarParadas();
   }
 
+  // Entregas de una ruta (con la foto; si el SQL 12 aún no se ejecuta, sin ella)
+  async function consultaEntregas(id) {
+    const cols = 'id, orden, nombre, direccion, comuna, lat, lng, estado, entregada_at, motivo';
+    const r = await TJE.db.from('entregas').select(cols + ', foto_path').eq('ruta_id', id).order('orden');
+    if (r.error && /foto_path/.test(String(r.error.message || ''))) return TJE.db.from('entregas').select(cols).eq('ruta_id', id).order('orden');
+    return r;
+  }
+  async function verFoto(boton, ruta) {
+    boton.disabled = true;
+    const { data, error: err } = await TJE.db.storage.from('entregas').createSignedUrl(ruta, 300);
+    boton.disabled = false;
+    if (err || !data) return alert('No se pudo abrir la foto: ' + (err ? error(err) : 'sin respuesta'));
+    window.open(data.signedUrl, '_blank', 'noopener');
+  }
+  function activarFotos(caja) {
+    caja.querySelectorAll('[data-foto]').forEach((b) => b.addEventListener('click', () => verFoto(b, b.dataset.foto)));
+  }
+
   // ------------------------------------------------------------------
   // DETALLE DE UNA RUTA
   // ------------------------------------------------------------------
@@ -577,7 +597,7 @@ textarea.rut-texto { width: 100%; min-height: 130px; font: inherit; padding: 12p
       TJE.db.from('rutas').select('id, empresa_id, fecha, estado, conductor_id, vehiculo_id, created_at, ' +
         'bodega:bodegas!rutas_bodega_id_fkey(nombre, lat, lng), conductor:conductores!rutas_conductor_id_fkey(nombre), vehiculo:vehiculos!rutas_vehiculo_id_fkey(patente, marca, modelo)')
         .eq('id', id).maybeSingle(),
-      TJE.db.from('entregas').select('id, orden, nombre, direccion, comuna, lat, lng, estado, entregada_at, motivo').eq('ruta_id', id).order('orden'),
+      consultaEntregas(id),
       soloDatos ? Promise.resolve({ data: null }) : TJE.db.from('conductores').select('id, empresa_id, nombre').eq('estado', 'activo').order('nombre'),
       soloDatos ? Promise.resolve({ data: null }) : TJE.db.from('vehiculos').select('id, empresa_id, patente').order('patente'),
       soloDatos ? Promise.resolve() : cargarLeaflet().catch(() => null)
@@ -595,6 +615,7 @@ textarea.rut-texto { width: 100%; min-height: 130px; font: inherit; padding: 12p
     if (soloDatos && document.getElementById('d-paradas')) {
       document.getElementById('d-resumen').innerHTML = resumen();
       document.getElementById('d-paradas').innerHTML = listaParadas();
+      activarFotos(document.getElementById('d-paradas'));
       const borrar = document.getElementById('d-borrar');
       if (borrar && ok + no) { borrar.disabled = true; borrar.title = 'Ya tiene entregas marcadas'; }
       marcas();
@@ -616,7 +637,8 @@ textarea.rut-texto { width: 100%; min-height: 130px; font: inherit; padding: 12p
           : e.estado === 'revisar' ? ' · sin ubicar en el mapa' : '';
         return '<div class="rut-parada"><span class="n" style="background:' + s.color + '">' + e.orden + '</span>' +
           '<span class="t"><strong>' + esc(e.direccion + (e.comuna ? ', ' + e.comuna : '')) + '</strong>' +
-          '<small>' + (e.nombre ? esc(e.nombre) + ' · ' : '') + esc(s.txt + extra) + '</small></span></div>';
+          '<small>' + (e.nombre ? esc(e.nombre) + ' · ' : '') + esc(s.txt + extra) + '</small></span>' +
+          (e.foto_path ? '<button type="button" class="btn btn-secundario btn-chico" data-foto="' + esc(e.foto_path) + '">Ver foto</button>' : '') + '</div>';
       }).join('');
     }
 
@@ -676,6 +698,7 @@ textarea.rut-texto { width: 100%; min-height: 130px; font: inherit; padding: 12p
     };
     $('d-chofer').addEventListener('change', guardarAsignacion);
     $('d-veh').addEventListener('change', guardarAsignacion);
+    activarFotos($('d-paradas'));
     $('d-actualizar').addEventListener('click', () => detalle(cont, id, miCarga, true));
     $('d-borrar').addEventListener('click', async () => {
       if (!confirm('¿Eliminar esta ruta y sus ' + total + ' paradas? No se puede deshacer.')) return;
