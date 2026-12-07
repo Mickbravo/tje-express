@@ -1,11 +1,11 @@
 // =====================================================================
-// TJE EXPRESS · mapa.js  (v0.9.9: recorrido de la última hora / de hoy)
+// TJE EXPRESS · mapa.js  (v0.9.10: consulta cada 5 s; "Quitar" vuelve a seguir)
 // Módulo "Mapa general" para la oficina y el admin.
 //   #mapa → dónde está cada camioneta con GPS, con la HORA DEL DATO en grande.
 // Lee SOLO la tabla "gps_ultima_posicion" (1 fila por camioneta, < 2 KB).
 // Ahorro de datos:
 //   - El mapa (Leaflet) se descarga solo al abrir esta pantalla, una vez.
-//   - Se actualiza cada 10 s SOLO si la pestaña está a la vista.
+//   - Se actualiza cada 5 s SOLO si la pestaña está a la vista (~0,5 MB/h).
 //   - Se pausa solo tras 60 min sin tocar la pantalla (botón "Reanudar").
 // El chofer no entra aquí (la base tampoco le deja leer el GPS: RLS).
 // =====================================================================
@@ -13,8 +13,8 @@
   const { escapar: esc, puedeEditar, colorBodega, formatoPatente } = window.TJE_UI;
 
   // ---------- Ajustes ----------
-  const CADA_SEG = 10;          // cada cuánto se pide la última posición
-  const TURNOS_CADA = 6;        // los turnos se piden 1 de cada 6 veces (~1 min)
+  const CADA_SEG = 5;           // cada cuánto se pide la última posición (v0.9.10: antes 10)
+  const TURNOS_CADA = 12;       // los turnos se piden 1 de cada 12 veces (~1 min)
   const MOVIMIENTO_KMH = 10;    // sobre esto, "En movimiento" (quieto, el GPS marca hasta ~6 km/h)
   const VIVO_SEG = 120;         // hasta 2 min: dato "en vivo" (verde)
   const ANTIGUO_MIN = 15;       // desde 15 min: "dato antiguo" (rojo)
@@ -227,7 +227,7 @@
     document.getElementById('map-rec').addEventListener('click', (ev) => {
       const b = ev.target.closest('[data-rec]');
       if (!b) return;
-      if (b.dataset.rec === 'quitar') return quitarRecorrido();
+      if (b.dataset.rec === 'quitar') return quitarYSeguir();
       verRecorrido(b.dataset.rec);
     });
     prepararTema();
@@ -386,7 +386,7 @@
     if (mapa && !document.getElementById('map-lienzo')) { mapa.remove(); mapa = null; }
   }
 
-  // Al volver a la pestaña: consulta de inmediato (no espera 10 s)
+  // Al volver a la pestaña: consulta de inmediato (no espera el próximo turno)
   function alVolver() {
     if (!document.hidden && !pausado && vivo(carga)) consultar(carga);
   }
@@ -695,6 +695,19 @@
     if (recorrido && mapa) recorrido.capas.forEach((c) => mapa.removeLayer(c));
     recorrido = null;
     pintarTextos();
+  }
+
+  // Botón "Quitar" (v0.9.10): borra la línea y el mapa vuelve a seguir,
+  // solo, la camioneta cuyo recorrido se estaba viendo.
+  function quitarYSeguir() {
+    const id = recorrido ? recorrido.id : null;
+    quitarRecorrido();
+    const m = id && marcadores[id];
+    if (!m || !mapa) return;
+    seguir = id;
+    reanudar = null;
+    mapa.setView(m.getLatLng(), Math.max(mapa.getZoom(), 15), { animate: true });
+    marcarElegida();
   }
 
   function dibujarRecorrido(id, modo, desde, filas) {
