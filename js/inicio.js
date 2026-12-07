@@ -4,7 +4,7 @@
 // qué requiere atención hoy.
 //   #inicio → camionetas, choferes, turnos abiertos y documentos
 // Hace 4 consultas chicas (solo las columnas que se muestran).
-// Cuando llegue el GPS, aquí se sumarán las camionetas en ruta.
+// v0.9.12: enlaces al Mapa general y a Alertas (el texto "llegará el GPS" ya no corresponde).
 // =====================================================================
 (function () {
   const HORAS_TURNO_LARGO = 12; // un turno abierto más de 12 horas se marca como "olvidado"
@@ -122,7 +122,7 @@
       '</section>' +
       '<p class="sub">' + esc(plural(choferes.length, 'chofer activo', 'choferes activos')) + ' · ' +
         esc(plural(vehiculos.length, 'camioneta registrada', 'camionetas registradas')) +
-        ' · La ubicación en vivo llegará cuando el GPS esté conectado a la app.</p>';
+        ' · <a href="#mapa">Ubicación en vivo: Mapa general</a> · <a href="#alertas">Ver todas las alertas</a></p>';
   }
 
   const ficha = (enlace, estado, numero, texto) =>

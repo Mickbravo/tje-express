@@ -92,6 +92,9 @@
     $('cargando').hidden = true;
     $('app').hidden = false;
     irA(location.hash.slice(1));
+    // v0.9.12: globito con el número de alertas en el menú (oficina y admin)
+    const ALE = (window.TJE_MODULOS || {}).alertas;
+    if (ALE && window.TJE_UI.puedeEditar(perfil)) ALE.globo();
   }
 
   function armarInterfaz() {

@@ -1,5 +1,5 @@
 // =====================================================================
-// TJE EXPRESS · mantencion.js  (v0.9.11)
+// TJE EXPRESS · mantencion.js  (v0.9.11; v0.9.12 comparte kmActuales y evaluarPlan con Alertas)
 // Módulo "Mantención" (solo oficina y admin). Dos pestañas:
 //   #mantencion                    → Estado: cada camioneta con sus planes
 //                                    ("cambio de aceite cada 10.000 km") y cuánto falta
@@ -224,7 +224,8 @@
     return '<article class="panel man-tarjeta">' +
         '<div class="man-cabeza"><span class="placa">' + esc(formatoPatente(t.v.patente)) + '</span>' + pill(e.pill, e.txt) + '</div>' +
         '<strong>' + esc([t.v.marca, t.v.modelo].filter(Boolean).join(' ') || 'Camioneta') + '</strong>' +
-        '<p class="man-km">Km actual: <b>' + esc(numero(t.k)) + ' km</b> <small>(' + esc(t.fuente) + ')</small></p>' +
+        (t.k ? '<p class="man-km">Km actual: <b>' + esc(numero(t.k)) + ' km</b> <small>(' + esc(t.fuente) + ')</small></p>'
+          : '<p class="aviso aviso-atencion" style="margin:0">Km actual sin registrar. <a href="#vehiculos/' + esc(t.v.id) + '">Anótalo en su ficha</a> para que los planes calculen bien.</p>') +
         planes +
         '<div class="man-acciones">' +
           '<a class="btn btn-secundario btn-chico" href="#mantencion/nueva/' + esc(t.v.id) + '">Registrar mantención</a>' +
@@ -239,6 +240,8 @@
     const existentes = t.planes.map((x) => normalizar(x.p.tipo));
     const nuevos = SUGERIDOS.filter((s) => !existentes.includes(normalizar(s.tipo)));
     if (!nuevos.length) return;
+    if (!t.k) return alert(formatoPatente(t.v.patente) + ' tiene 0 km registrados.\n\nPrimero anota el km real del tablero en Vehículos (Editar → Kilometraje actual), ' +
+      'así los planes parten desde el km correcto.');
     const lista = nuevos.map((s) => '• ' + s.tipo + ' cada ' + numero(s.cada_km) + ' km').join('\n');
     if (!confirm('Agregar a ' + formatoPatente(t.v.patente) + ' estos planes (contando desde el km actual, ' + numero(t.k) + ' km)?\n\n' + lista +
       '\n\nDespués puedes tocar cada uno para ajustar el último km real.')) return;
@@ -539,5 +542,5 @@
   }
 
   window.TJE_MODULOS = window.TJE_MODULOS || {};
-  window.TJE_MODULOS.mantencion = { pintar };
+  window.TJE_MODULOS.mantencion = { pintar, kmActuales, evaluarPlan };
 })();
