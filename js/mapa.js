@@ -1,5 +1,5 @@
 // =====================================================================
-// TJE EXPRESS · mapa.js  (v0.9.6)
+// TJE EXPRESS · mapa.js  (v0.9.7: botón "Seguir camioneta")
 // Módulo "Mapa general" para la oficina y el admin.
 //   #mapa → dónde está cada camioneta con GPS, con la HORA DEL DATO en grande.
 // Lee SOLO la tabla "gps_ultima_posicion" (1 fila por camioneta, < 2 KB).
@@ -123,6 +123,9 @@
 .mapa-oscuro .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.6); }
 .mapa-caja .leaflet-container { background: #0b1626; font: inherit; }
 .mapa-boton-tema { position: absolute; z-index: 500; right: 10px; bottom: 28px; }
+.mapa-boton-seguir { position: absolute; z-index: 500; right: 10px; top: 10px; min-height: 48px; font-size: 16px; font-weight: 700; }
+.mapa-boton-seguir.activo { border: 2px solid #f5c518; color: #f5c518; }
+.mapa-boton-seguir[hidden] { display: none; }
 .mapa-lista { display: grid; gap: 12px; }
 .mapa-tarjeta { cursor: pointer; text-align: left; font: inherit; width: 100%; }
 .mapa-tarjeta.elegida { outline: 3px solid #f5c518; outline-offset: 2px; }
@@ -179,6 +182,7 @@
       '<div class="mapa-grilla" style="margin-top:16px">' +
         '<div class="mapa-caja" id="map-caja">' +
           '<div class="mapa-lienzo" id="map-lienzo" role="region" aria-label="Mapa de camionetas"></div>' +
+          '<button type="button" class="btn btn-secundario mapa-boton-seguir" id="map-seguir" hidden></button>' +
           '<button type="button" class="btn btn-secundario mapa-boton-tema" id="map-tema">Mapa claro</button>' +
         '</div>' +
         '<div class="mapa-lista" id="map-lista"></div>' +
@@ -187,6 +191,7 @@
         ' s mientras esta pantalla está a la vista. La hora grande es la hora en que el GPS tomó el dato (hora de Chile).</p>';
 
     document.getElementById('map-actualizar').addEventListener('click', () => pintar(cont, perfil));
+    document.getElementById('map-seguir').addEventListener('click', botonSeguir);
     prepararTema();
 
     // Datos fijos de la pantalla: camionetas (una consulta) + Leaflet, en paralelo
@@ -292,7 +297,13 @@
     }
     moverMarcadores();
     pintarTodo();
-    if (primeraVista) { encuadrar(); primeraVista = false; }
+    if (primeraVista) {
+      encuadrar();
+      primeraVista = false;
+      // Con una sola camioneta con GPS, el mapa la sigue solo desde el inicio
+      const ids = Object.keys(posiciones);
+      if (ids.length === 1) { seguir = ids[0]; marcarElegida(); }
+    }
   }
 
   function arrancarRelojes(miCarga) {
@@ -375,27 +386,32 @@
         marcadores[v.id] = m;
       } else {
         m.setIcon(iconoDe(v, p));
-        deslizar(m, destino);
+        deslizar(m, destino, v.id);
       }
       if (m.isPopupOpen()) m.setPopupContent(contenidoPopup(v, p));
-      if (seguir === v.id) mapa.panTo(destino, { animate: true, duration: 1 });
     });
   }
 
   // Lleva el marcador al punto nuevo en ~9 s (como Waze). Si el salto es
   // muy grande o la pantalla no está a la vista, salta directo.
-  function deslizar(m, destino) {
+  function deslizar(m, destino, id) {
     if (m._anim) cancelAnimationFrame(m._anim);
     const desde = m.getLatLng();
     const metros = desde.distanceTo(destino);
     const sinMovimiento = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (metros < 1) return;
-    if (metros > 2000 || document.hidden || sinMovimiento) return m.setLatLng(destino);
+    if (metros > 2000 || document.hidden || sinMovimiento) {
+      m.setLatLng(destino);
+      if (seguir === id) mapa.panTo(destino, { animate: false });
+      return;
+    }
     const dura = (CADA_SEG - 1) * 1000;
     const t0 = performance.now();
     const paso = (t) => {
       const k = Math.min(1, (t - t0) / dura);
-      m.setLatLng([desde.lat + (destino.lat - desde.lat) * k, desde.lng + (destino.lng - desde.lng) * k]);
+      const punto = [desde.lat + (destino.lat - desde.lat) * k, desde.lng + (destino.lng - desde.lng) * k];
+      m.setLatLng(punto);
+      if (seguir === id) mapa.panTo(punto, { animate: false }); // el mapa acompaña a la camioneta
       if (k < 1) m._anim = requestAnimationFrame(paso); else m._anim = null;
     };
     m._anim = requestAnimationFrame(paso);
@@ -423,6 +439,28 @@
   }
   function marcarElegida() {
     document.querySelectorAll('.mapa-tarjeta').forEach((t) => t.classList.toggle('elegida', t.dataset.id === seguir));
+    actualizarBotonSeguir();
+  }
+
+  // Botón "Seguir camioneta": grande, arriba a la derecha del mapa
+  function candidata() {
+    const conGps = vehiculos.filter((v) => posiciones[v.id]);
+    return conGps.find((v) => estadoDe(posiciones[v.id]).clave === 'movimiento') || conGps[0] || null;
+  }
+  function actualizarBotonSeguir() {
+    const btn = document.getElementById('map-seguir');
+    if (!btn) return;
+    const v = seguir ? vehiculos.find((x) => x.id === seguir) : candidata();
+    btn.hidden = !v;
+    if (!v) return;
+    btn.classList.toggle('activo', !!seguir);
+    btn.textContent = seguir ? '✓ Siguiendo ' + formatoPatente(v.patente) : 'Seguir ' + formatoPatente(v.patente);
+    btn.title = seguir ? 'Toca para dejar de seguir' : 'El mapa irá detrás de la camioneta';
+  }
+  function botonSeguir() {
+    if (seguir) { seguir = null; marcarElegida(); return; }
+    const v = candidata();
+    if (v) elegir(v.id, false);
   }
 
   // ---------- Textos ----------
