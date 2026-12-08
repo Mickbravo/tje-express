@@ -14,7 +14,10 @@
   const normalizar = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
   // Quién puede agregar y editar (la base de datos lo vuelve a revisar con RLS)
-  const puedeEditar = (perfil) => !!perfil && (perfil.rol === 'admin' || perfil.rol === 'oficina');
+  // v0.9.17: 'consulta' ve las mismas pantallas que oficina, pero toda escritura
+  // se bloquea (en la app con TJE.soloLectura y en la base con el SQL 13).
+  const puedeEditar = (perfil) => !!perfil && (perfil.rol === 'admin' || perfil.rol === 'oficina' || perfil.rol === 'consulta');
+  const esConsulta = (perfil) => !!perfil && perfil.rol === 'consulta';
 
   // Color de la bodega; si no es un color válido, gris
   const colorBodega = (b) => (b && /^#[0-9a-f]{3,8}$/i.test(b.color) ? b.color : '#8fa4be');
@@ -43,7 +46,7 @@
   const pill = (clase, texto) => '<span class="pill pill-' + escapar(clase) + '">' + escapar(texto) + '</span>';
 
   window.TJE_UI = Object.assign(window.TJE_UI || {}, {
-    escapar, normalizar, puedeEditar, colorBodega, iniciales, primerNombre,
+    escapar, normalizar, puedeEditar, esConsulta, colorBodega, iniciales, primerNombre,
     numero, limpiarPatente, formatoPatente, fila, filaTexto, pill
   });
 })();

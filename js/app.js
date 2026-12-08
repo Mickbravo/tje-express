@@ -51,6 +51,7 @@
   const MENUS = {
     admin: [...MENU_OFICINA, { id: 'empresas', txt: 'Empresas', ic: 'empresa' }],
     oficina: MENU_OFICINA,
+    consulta: MENU_OFICINA,   // v0.9.17: solo mirar (mismas pantallas, sin poder guardar)
     chofer: [
       { id: 'turno', txt: 'Mi turno', ic: 'qr', barra: true },
       { id: 'ruta', txt: 'Mi ruta', ic: 'ruta', barra: true },
@@ -83,6 +84,8 @@
     try {
       perfil = await TJE.exigirSesion();
       if (!perfil) return; // ya se redirigió al login
+      // v0.9.17: el rol "consulta" usa la base en modo SOLO LECTURA
+      if (perfil.rol === 'consulta') TJE.db = TJE.soloLectura(TJE.db);
     } catch (e) {
       $('cargando-texto').textContent = e.message;
       $('btn-reintentar').hidden = false;
@@ -105,6 +108,24 @@
     $('usuario-nombre').textContent = perfil.nombre;
     $('usuario-rol').textContent = TJE.ROLES[perfil.rol] || perfil.rol;
     $('avatar').textContent = iniciales(perfil.nombre);
+    // v0.9.17: aviso fijo arriba para el rol "consulta"
+    if (perfil.rol === 'consulta' && !document.getElementById('aviso-consulta')) {
+      const marca = document.createElement('span');
+      marca.id = 'aviso-consulta';
+      marca.className = 'etiqueta etiqueta-consulta';
+      marca.title = TJE.MSG_CONSULTA;
+      marca.textContent = 'Solo consulta';
+      document.querySelector('.superior .usuario').before(marca);
+      document.body.classList.add('modo-consulta');
+      // Antes de una pregunta de borrar o cambiar ("¿Eliminar…?", "¿Cerrar el turno…?"),
+      // se avisa de inmediato que este usuario no puede hacerlo, en vez de preguntar.
+      const preguntar = window.confirm.bind(window);
+      const CAMBIA = /^(¿Eliminar|¿Cerrar el turno|¿Cerrar tu turno|¿Desactivar|¿Volver la entrega|Agregar a )/;
+      window.confirm = (texto) => {
+        if (CAMBIA.test(String(texto || ''))) { alert(TJE.MSG_CONSULTA); return false; }
+        return preguntar(texto);
+      };
+    }
     $('btn-salir').innerHTML = icono('salir');
     $('btn-salir').addEventListener('click', () => {
       if (confirm('¿Cerrar sesión en este equipo?')) TJE.cerrarSesion();

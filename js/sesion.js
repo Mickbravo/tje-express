@@ -12,10 +12,14 @@
     auth: { persistSession: true, autoRefreshToken: true }
   });
 
-  const ROLES = { admin: 'Administrador', oficina: 'Oficina', chofer: 'Chofer' };
+  const ROLES = { admin: 'Administrador', oficina: 'Oficina', chofer: 'Chofer', consulta: 'Solo consulta' };
+
+  // v0.9.17 · Mensaje para el rol "consulta" (solo mirar)
+  const MSG_CONSULTA = 'Este usuario es solo de consulta: puede mirar todo, pero no guardar, cambiar ni borrar.';
 
   // Convierte los errores técnicos (en inglés) en mensajes claros.
   function traducirError(err) {
+    if (err && err.code === 'solo_consulta') return MSG_CONSULTA;
     const m = String((err && err.message) || '').toLowerCase();
     if (err && err.code === '23505') return 'Ya existe un registro con ese mismo dato.';
     if ((err && err.code === '42501') || m.includes('row-level security') || m.includes('permission denied'))
@@ -81,10 +85,52 @@
     return perfil;
   }
 
+  // v0.9.17 · Envoltorio de SOLO LECTURA para el rol "consulta".
+  // Toda escritura (agregar, cambiar, borrar, subir o borrar archivos) se
+  // detiene aquí y devuelve un error claro, SIN llegar a internet.
+  // La base de datos también lo impide (SQL 13): esto es una segunda capa
+  // y evita que la app diga "guardado" cuando no se guardó nada.
+  function soloLectura(base) {
+    const ESCRIBIR = ['insert', 'update', 'upsert', 'delete'];
+    const ARCHIVOS = ['upload', 'update', 'remove', 'move', 'copy', 'uploadToSignedUrl', 'createSignedUploadUrl'];
+    // Respuesta "bloqueada": acepta cualquier cadena (.eq, .select, .single…)
+    // y al final entrega { data: null, error } como lo haría Supabase.
+    function bloqueado() {
+      const resp = Promise.resolve({ data: null, error: { code: 'solo_consulta', message: MSG_CONSULTA } });
+      const cadena = new Proxy(function () {}, {
+        get(_, k) {
+          if (k === 'then') return resp.then.bind(resp);
+          if (k === 'catch') return resp.catch.bind(resp);
+          if (k === 'finally') return resp.finally.bind(resp);
+          return () => cadena;
+        },
+        apply() { return cadena; }
+      });
+      return cadena;
+    }
+    function envolver(obj, prohibidos) {
+      return new Proxy(obj, {
+        get(t, k) {
+          if (prohibidos.includes(k)) return () => bloqueado();
+          const v = t[k];
+          return typeof v === 'function' ? v.bind(t) : v;
+        }
+      });
+    }
+    return new Proxy(base, {
+      get(t, k) {
+        if (k === 'from') return (tabla) => envolver(t.from(tabla), ESCRIBIR);
+        if (k === 'storage') return { from: (bucket) => envolver(t.storage.from(bucket), ARCHIVOS) };
+        const v = t[k];
+        return typeof v === 'function' ? v.bind(t) : v;
+      }
+    });
+  }
+
   async function cerrarSesion() {
     // scope 'local': cierra la sesión solo en este equipo (no en el celular ni en otros)
     try { await db.auth.signOut({ scope: 'local' }); } finally { location.replace('index.html'); }
   }
 
-  window.TJE = { db, ROLES, traducirError, sesionActual, obtenerPerfil, iniciarSesion, exigirSesion, cerrarSesion };
+  window.TJE = { db, ROLES, MSG_CONSULTA, soloLectura, traducirError, sesionActual, obtenerPerfil, iniciarSesion, exigirSesion, cerrarSesion };
 })();
