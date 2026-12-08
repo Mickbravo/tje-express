@@ -117,6 +117,19 @@ textarea.rut-texto { width: 100%; min-height: 130px; font: inherit; padding: 12p
   }
 
   function detenerReloj() { clearInterval(reloj); reloj = null; }
+  // v0.9.18 · Un SOLO reloj a la vez. Antes, cada actualización automática
+  // creaba un reloj nuevo sin apagar el anterior: se iban duplicando
+  // (2, 4, 8…) y la pantalla parpadeaba en "Cargando…" y gastaba datos.
+  // Ahora: se apaga el anterior antes de crear uno, y cada reloj se apaga
+  // solo cuando su pantalla ya no está abierta.
+  function ponerReloj(tarea, ms, miCarga) {
+    detenerReloj();
+    const id = setInterval(() => {
+      if (!vivo(miCarga) || reloj !== id) { clearInterval(id); if (reloj === id) reloj = null; return; }
+      if (!document.hidden) tarea();
+    }, ms);
+    reloj = id;
+  }
 
   // ------------------------------------------------------------------
   // Punto de entrada
@@ -181,7 +194,7 @@ textarea.rut-texto { width: 100%; min-height: 130px; font: inherit; padding: 12p
       lista(cont, ++carga);
     });
     // Se actualiza sola cada 60 s mientras se mira (pocos KB)
-    reloj = setInterval(() => { if (!vivo(miCarga)) return detenerReloj(); if (!document.hidden) lista(cont, miCarga); }, 60000);
+    ponerReloj(() => lista(cont, miCarga), 60000, miCarga);
   }
 
   function tarjetaRuta(r, cuenta) {
@@ -708,10 +721,7 @@ textarea.rut-texto { width: 100%; min-height: 130px; font: inherit; padding: 12p
       avisoPendiente = 'Ruta eliminada';
       location.hash = '#rutas';
     });
-    reloj = setInterval(() => {
-      if (!vivo(miCarga)) return detenerReloj();
-      if (!document.hidden) detalle(cont, id, miCarga, true);
-    }, 30000);
+    ponerReloj(() => detalle(cont, id, miCarga, true), 30000, miCarga);
   }
 
   window.TJE_MODULOS = window.TJE_MODULOS || {};
