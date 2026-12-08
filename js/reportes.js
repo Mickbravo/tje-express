@@ -60,6 +60,12 @@
 .rep-tabla th:first-child, .rep-tabla td:first-child { text-align: left; }
 .rep-tabla tfoot td { font-weight: 700; border-bottom: 0; }
 .rep-nota { font-size: 13px; color: var(--texto-2); margin: 10px 0 0; }
+/* v0.9.16 · detalle del gasto escrito bajo el monto (sirve en tablet, sin mouse) */
+.rep-desglose { display: block; margin-top: 3px; font-size: 12px; font-weight: 400; color: var(--texto-2); line-height: 1.45; }
+/* v0.9.16 · la tabla ancha se desliza de lado dentro de su cuadro, sin achicar toda la página */
+.contenido:has(> .rep-panel) { grid-template-columns: minmax(0, 1fr); }
+.rep-panel, .doc-contadores { min-width: 0; max-width: 100%; }
+.rep-tabla-caja { max-width: 100%; -webkit-overflow-scrolling: touch; }
 `;
     document.head.appendChild(st);
   }
@@ -162,15 +168,17 @@
         contador('', km1(tot.km) + ' km', 'Km recorridos en ' + nombreMes(mes)) +
         contador('', horas(tot.minMov), 'En movimiento (GPS)') +
         contador('', pesos(tot.total), 'Gasto total del mes') +
-        contador('', tot.kmConGasto ? pesos(tot.gastoConKm / tot.kmConGasto) : '—', 'Costo por km (camionetas con km)') +
+        (tot.kmConGasto && tot.gastoConKm
+          ? contador('', pesos(tot.gastoConKm / tot.kmConGasto), 'Costo por km (camionetas con km)')
+          : contador('', '—', 'Costo por km · sin gastos registrados')) +
       '</section>' +
-      '<section class="panel" style="margin-top:16px">' +
+      '<section class="panel rep-panel" style="margin-top:16px">' +
         '<h2>Km por día · toda la flota (GPS)</h2>' + grafico(porDia) +
       '</section>' +
-      '<section class="panel" style="margin-top:16px">' +
+      '<section class="panel rep-panel" style="margin-top:16px">' +
         '<h2>Por camioneta</h2>' + tablaCamionetas(conDatos, tot) +
       '</section>' +
-      '<section class="panel" style="margin-top:16px">' +
+      '<section class="panel rep-panel" style="margin-top:16px">' +
         '<h2>Turnos por chofer</h2>' + tablaChoferes(listaChoferes) +
       '</section>' +
       '<p class="rep-nota">Km: del GPS cuando la camioneta lo tiene; si no, de las lecturas del tablero (cierre − inicio de cada turno). ' +
@@ -230,13 +238,19 @@
         '<td>' + (f.kmGps > 0 ? esc(horas(f.minMov)) : '—') + '</td>' +
         '<td>' + (f.velMax ? esc(Math.round(f.velMax) + ' km/h') : '—') + '</td>' +
         '<td>' + esc(String(f.turnos)) + '</td>' +
-        '<td title="Combustible ' + esc(pesos(f.combustible)) + ' · Mantención ' + esc(pesos(f.mantencion)) + ' · Peajes y otros ' + esc(pesos(f.otros)) + '">' + esc(pesos(f.total)) + '</td>' +
+        '<td>' + esc(pesos(f.total)) + desglose(f) + '</td>' +
         '<td>' + (f.km > 0 && f.total > 0 ? esc(pesos(f.total / f.km)) : '—') + '</td>' +
       '</tr>').join('') +
       '</tbody><tfoot><tr><td>Total</td><td>' + esc(km1(tot.km)) + '</td><td></td><td>' + esc(horas(tot.minMov)) + '</td><td></td>' +
         '<td>' + esc(String(filas.reduce((s, f) => s + f.turnos, 0))) + '</td><td>' + esc(pesos(tot.total)) + '</td>' +
-        '<td>' + (tot.kmConGasto ? esc(pesos(tot.gastoConKm / tot.kmConGasto)) : '—') + '</td></tr></tfoot></table></div>' +
-      '<p class="rep-nota">Pasa el mouse sobre el gasto para ver el detalle (combustible, mantención, peajes y otros).</p>';
+        '<td>' + (tot.kmConGasto && tot.gastoConKm ? esc(pesos(tot.gastoConKm / tot.kmConGasto)) : '—') + '</td></tr></tfoot></table></div>' +
+      '<p class="rep-nota">Bajo cada gasto se ve su detalle por tipo (combustible, mantención, peajes y otros). Si la tabla no cabe, deslízala de lado.</p>';
+  }
+  // v0.9.16 · Detalle del gasto escrito (solo los tipos con monto).
+  function desglose(f) {
+    const partes = [['Combustible', f.combustible], ['Mantención', f.mantencion], ['Peajes y otros', f.otros]]
+      .filter((x) => x[1] > 0).map((x) => esc(x[0] + ' ' + pesos(x[1])));
+    return partes.length ? '<small class="rep-desglose">' + partes.join('<br>') + '</small>' : '';
   }
 
   function tablaChoferes(lista) {
